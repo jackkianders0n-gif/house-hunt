@@ -11,7 +11,7 @@ const { useState, useEffect, useMemo, useRef, useCallback } = React;
 // ---------------------------------------------------------------------------
 const SUPABASE_URL = "https://wvedhcuebfdfkhfvphlb.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_bkeGnvruQEz3MsVDZiJ03g_bhXXDjgC";
-const APP_VERSION = "1.11.0";
+const APP_VERSION = "1.12.0";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "hh-auth" },
@@ -33,20 +33,24 @@ const STATUSES = [
   { key: "second_viewing_booked", label: "Second viewing booked", short: "2nd booked", bg: "#EBC3DF", fg: "#6B1656", pin: "#7A1C63" },
   { key: "offer_made", label: "Offer made", short: "Offer", bg: "#ECE6F8", fg: "#4A3282", pin: "#4A3282" },
   { key: "offer_accepted", label: "Offer accepted", short: "Accepted", bg: "#1E6A50", fg: "#FFFFFF", pin: "#123F2F" },
+  { key: "offer_rejected", label: "Rejected / outbid", short: "Rejected", bg: "#FBE3DF", fg: "#8A2E22", pin: "#A63A2C" },
   { key: "viewed_not_for_us", label: "Viewed, not for us", short: "Viewed, no", bg: "#EAEBE8", fg: "#55595A", pin: "#6B6F6C" },
   { key: "not_for_us", label: "Not for us", short: "Not for us", bg: "#EAEBE8", fg: "#55595A", pin: "#6B6F6C" },
 ];
 const STATUS = Object.fromEntries(STATUSES.map((s) => [s.key, s]));
-const SORT_ORDER = { offer_accepted: 0, offer_made: 1, second_viewing_booked: 2, contender: 3, viewing_booked: 4, viewed: 5, shortlisted: 6, viewed_not_for_us: 7, not_for_us: 8 };
+const SORT_ORDER = { offer_accepted: 0, offer_made: 1, second_viewing_booked: 2, contender: 3, viewing_booked: 4, viewed: 5, shortlisted: 6, offer_rejected: 7, viewed_not_for_us: 8, not_for_us: 9 };
 // Ruled out: left out of All, the call list, the map key and Compare's default picks.
-// "Viewed, not for us" keeps its viewing in the calendar; plain "Not for us" doesn't.
-const isRuledOut = (p) => p.status === "not_for_us" || p.status === "viewed_not_for_us";
+// "Viewed, not for us" and "Rejected / outbid" keep their viewings in the calendar; plain "Not for us" doesn't.
+const RULED_OUT = ["offer_rejected", "viewed_not_for_us", "not_for_us"];
+const isRuledOut = (p) => RULED_OUT.includes(p.status);
 // Contender, Second viewing booked and "Viewed, not for us" are only offered once a home has been viewed
 const AFTER_VIEWING = ["contender", "second_viewing_booked", "viewed_not_for_us"];
 const isPast = (iso) => !!iso && new Date(iso) < new Date();
 const hasBeenViewed = (status, viewingAt) =>
   ["viewed", "contender", "second_viewing_booked", "offer_made", "offer_accepted", "viewed_not_for_us"].includes(status) || isPast(viewingAt);
-const statusChoices = (status, viewingAt) => STATUSES.filter((s) => !AFTER_VIEWING.includes(s.key) || hasBeenViewed(status, viewingAt));
+// "Rejected / outbid" is only offered once the home has an offer
+const statusChoices = (status, viewingAt, hasOffer) => STATUSES.filter((s) =>
+  s.key === "offer_rejected" ? hasOffer || status === s.key : !AFTER_VIEWING.includes(s.key) || hasBeenViewed(status, viewingAt));
 
 // A home can have two viewings: viewing_at and second_viewing_at
 const VIEWING_FIELD = { 1: "viewing_at", 2: "second_viewing_at" };
@@ -69,6 +73,7 @@ const BANDS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const OUTCOMES = [
   { key: "waiting", label: "Waiting to hear" },
   { key: "rejected", label: "Rejected" },
+  { key: "outbid", label: "Outbid" },
   { key: "countered", label: "Countered" },
   { key: "accepted", label: "Accepted" },
   { key: "withdrawn", label: "Withdrawn" },
@@ -1136,7 +1141,7 @@ function offerSummary(offer) {
 
 function cardMeta(p, store) {
   const latest = store.offersFor(p.id)[0];
-  if ((p.status === "offer_made" || p.status === "offer_accepted") && latest) return offerSummary(latest);
+  if (["offer_made", "offer_accepted", "offer_rejected"].includes(p.status) && latest) return offerSummary(latest);
   const next = nextViewing(p);
   if ((p.status === "viewing_booked" || p.status === "second_viewing_booked") && next) return viewingText(next, "");
   const score = checklistScore(p, store.items);
@@ -2259,7 +2264,7 @@ function ReviewScreen({ store, initial, focus }) {
           <div className="grid2">
             <Field label="Status" id="status">
               <select id="status" className="select" value={d.status} onChange={(e) => set("status", e.target.value)}>
-                {statusChoices(d.status, d.viewing_date ? `${d.viewing_date}T${d.viewing_time || "12:00"}` : null)
+                {statusChoices(d.status, d.viewing_date ? `${d.viewing_date}T${d.viewing_time || "12:00"}` : null, store.offersFor(d.id).length > 0)
                   .map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
               </select>
             </Field>
@@ -2471,7 +2476,7 @@ function PropertyScreen({ store, id, tab }) {
       {sheet === "status" && (
         <Sheet title="Status" onClose={() => setSheet(null)}>
           <div className="card option-list">
-            {statusChoices(p.status, p.viewing_at).map((s) => (
+            {statusChoices(p.status, p.viewing_at, store.offersFor(p.id).length > 0).map((s) => (
               <button key={s.key} type="button" className="option" onClick={() => {
                 setSheet(s.key === "viewing_booked" && !p.viewing_at ? "viewing" : s.key === "second_viewing_booked" && !p.second_viewing_at ? "viewing2" : s.key === "offer_made" && !store.offersFor(p.id).length ? { offer: null } : null);
                 if (s.key !== p.status) store.patchProperty(p.id, { status: s.key }).catch(() => {});
@@ -2569,9 +2574,14 @@ function OfferSheet({ p, offer, store, onClose }) {
     onClose();
     try {
       const status = await store.saveOffer(row);
+      // Only the latest offer moves the status, so fixing an old one doesn't undo a newer bid
+      const latest = !offer || store.offersFor(p.id)[0]?.id === offer.id;
       if (outcome === "accepted" && p.status !== "offer_accepted") {
         await store.patchProperty(p.id, { status: "offer_accepted" });
         toast("Offer accepted — status updated");
+      } else if ((outcome === "rejected" || outcome === "outbid") && latest && p.status !== "offer_rejected") {
+        await store.patchProperty(p.id, { status: "offer_rejected" });
+        toast(`Offer ${outcome === "outbid" ? "outbid" : "rejected"} — moved to Rejected / outbid`);
       } else if (!offer && !["offer_made", "offer_accepted"].includes(p.status)) {
         await store.patchProperty(p.id, { status: "offer_made" });
       }

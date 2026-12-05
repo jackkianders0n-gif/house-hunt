@@ -75,7 +75,7 @@ create table if not exists public.hh_properties (
   agent_id        uuid references public.hh_agents(id) on delete set null,
   status          text not null default 'shortlisted'
                   check (status in ('shortlisted','viewing_booked','viewed','contender','second_viewing_booked',
-                                    'offer_made','offer_accepted','viewed_not_for_us','not_for_us')),
+                                    'offer_made','offer_accepted','offer_rejected','viewed_not_for_us','not_for_us')),
   viewing_at      timestamptz,
   lat             double precision,
   lng             double precision,
@@ -101,7 +101,7 @@ create table if not exists public.hh_offers (
   amount          integer not null,
   made_at         timestamptz not null default now(),
   outcome         text not null default 'waiting'
-                  check (outcome in ('waiting','rejected','countered','accepted','withdrawn')),
+                  check (outcome in ('waiting','rejected','outbid','countered','accepted','withdrawn')),
   counter_amount  integer,          -- if the seller came back with a figure
   notes           text not null default '',
   created_by      uuid default auth.uid(),
@@ -153,11 +153,17 @@ create table if not exists public.hh_inbox (
 -- Second viewings (a home can have two)
 alter table public.hh_properties add column if not exists second_viewing_at timestamptz;
 
--- Statuses added after the table was first made: Viewed, not for us; Contender; Second viewing booked
+-- Statuses added after the table was first made: Viewed, not for us; Contender; Second viewing booked;
+-- Rejected / outbid
 alter table public.hh_properties drop constraint if exists hh_properties_status_check;
 alter table public.hh_properties add constraint hh_properties_status_check
   check (status in ('shortlisted','viewing_booked','viewed','contender','second_viewing_booked',
-                    'offer_made','offer_accepted','viewed_not_for_us','not_for_us'));
+                    'offer_made','offer_accepted','offer_rejected','viewed_not_for_us','not_for_us'));
+
+-- "Outbid" offer outcome (added after the table was first made)
+alter table public.hh_offers drop constraint if exists hh_offers_outcome_check;
+alter table public.hh_offers add constraint hh_offers_outcome_check
+  check (outcome in ('waiting','rejected','outbid','countered','accepted','withdrawn'));
 
 -- 3. Keep updated_at current
 create or replace function public.hh_touch_updated_at()
